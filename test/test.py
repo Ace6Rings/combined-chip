@@ -423,9 +423,9 @@ async def test_dyno_stack_call_div_and_debug_pc(dut):
         dyno_enc_r(DYNO_OUT, rb=6),                      # 1: OUT R6
         dyno_enc_r(DYNO_HALT),                           # 2: HALT at PC=2
         dyno_enc_i(DYNO_ADDI, ra=1, rb=0, imm16=0xFFF1), # 3: R1 = -15
-        dyno_enc_i(DYNO_LI, ra=2, imm16=4),              # 4: R2 = 4
-        dyno_enc_r(DYNO_DIV, ra=3, rb=1, rc=2),          # 5: R3 = -3
-        dyno_enc_r(DYNO_MOD, ra=4, rb=1, rc=2),          # 6: R4 = -3
+        dyno_enc_i(DYNO_LI, ra=7, imm16=4),              # 4: R7 = 4 (keep R2=SP untouched)
+        dyno_enc_r(DYNO_DIV, ra=3, rb=1, rc=7),          # 5: R3 = -3
+        dyno_enc_r(DYNO_MOD, ra=4, rb=1, rc=7),          # 6: R4 = -3
         dyno_enc_r(DYNO_PUSH, rb=3),                     # 7: push -3
         dyno_enc_r(DYNO_POP, ra=5),                      # 8: R5 = -3
         dyno_enc_r(DYNO_ADD, ra=6, rb=4, rc=5),          # 9: R6 = -6
@@ -451,8 +451,8 @@ async def test_dyno_uart_and_cycle_cnt(dut):
 
     program = dyno_to_spi_bytes(0x00, [
         dyno_enc_i(DYNO_LW, ra=1, rb=0, imm16=0x1000),   # R1 = cycle_cnt (>0)
-        dyno_enc_i(DYNO_LI, ra=2, imm16=4),              # baud_div = 4
-        dyno_enc_i(DYNO_SW, ra=2, rb=0, imm16=0x1018),   # MMIO_UART_BAUD = 4
+        dyno_enc_i(DYNO_LI, ra=4, imm16=4),              # baud_div = 4
+        dyno_enc_i(DYNO_SW, ra=4, rb=0, imm16=0x1018),   # MMIO_UART_BAUD = 4
         dyno_enc_i(DYNO_LI, ra=3, imm16=0x5A),           # TX byte = 0x5A
         dyno_enc_i(DYNO_SW, ra=3, rb=0, imm16=0x1010),   # start UART_TX
         dyno_enc_r(DYNO_OUT, rb=1),
