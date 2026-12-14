@@ -9,15 +9,13 @@ I pursued this project as a follow up to one of my previous projetcs, being a Ch
 
 This project is sponsored by Hack Club ASIC (a program helping high school students fabricate their own custom silicon chips).
 
-<img width="14404" height="7370" alt="gds_render" src="https://github.com/user-attachments/assets/d5798fe4-0afb-462d-9612-9a1a462f961c" />
+<img width="10758" height="7370" alt="gds_render" src="https://github.com/user-attachments/assets/6be2cef8-77ad-4356-ae0f-35df62c1305e" />
 
-
-<img width="1920" height="993" alt="wires" src="https://github.com/user-attachments/assets/dcda4d91-f7a4-4085-89d4-9ab3f8f986d4" />
 
 
 # ARCHITECTURE 
 
-* **Architecture**: 32-bit word width + 32-bit instructions + Multi-cycle State Machine (including sequential 32-bit `MUL`)
+* **Architecture**: 32-bit word width + 32-bit instructions + Multi-cycle State Machine (including sequential 32-bit `MUL` and `DIV`/`DIVU`/`MOD`/`MODU`)
 * **Registers**: 32 general-purpose registers (32-bit each) with `R0` acting as a hardwired zero register and `R2` aliased as the Stack Pointer (`SP`)
 * **Stack**: Stack Pointer (`R2`) initialized at `0x0100` (grows down) + Push, Pop, Call, Call_Ptr, and Ret Instructions
 * **Comparisons & Branching**: Direct-compare branch instructions (`BEQ`–`BGEU`) and `SLT`/`SLTU`/`SLTI`/`SLTIU` set-less-than instructions
@@ -34,7 +32,7 @@ Dynoputer uses fixed-length 32-bit instructions categorized into three encoding 
 * **I-Type (Immediate)**: `[31:26] Opcode` | `[25:21] RA` | `[20:16] RB` | `[15:0] Immediate`
 * **J-Type (Jump)**: `[31:26] Opcode` | `[25:0] Address`
 
-### Opcodes (`0x00` – `0x2A`)
+### Opcodes (`0x00` – `0x2E`)
 
 | Opcode | Hex | Operands | Description |
 | :--- | :---: | :--- | :--- |
@@ -81,6 +79,10 @@ Dynoputer uses fixed-length 32-bit instructions categorized into three encoding 
 | **SLTU** | `0x28` | `RA, RB, RC` | `R[RA] = (R[RB] < R[RC]) ? 1 : 0` |
 | **SLTI** | `0x29` | `RA, RB, Imm16` | `R[RA] = ($signed(R[RB]) < $signed(sign_ext(Imm16))) ? 1 : 0` |
 | **SLTIU** | `0x2A` | `RA, RB, Imm16` | `R[RA] = (R[RB] < sign_ext(Imm16)) ? 1 : 0` |
+| **DIV** | `0x2B` | `RA, RB, RC` | `R[RA] = $signed(R[RB]) / $signed(R[RC])` (multi-cycle restoring division) |
+| **DIVU** | `0x2C` | `RA, RB, RC` | `R[RA] = R[RB] / R[RC]` (unsigned multi-cycle restoring division) |
+| **MOD** | `0x2D` | `RA, RB, RC` | `R[RA] = $signed(R[RB]) % $signed(R[RC])` (multi-cycle signed remainder) |
+| **MODU** | `0x2E` | `RA, RB, RC` | `R[RA] = R[RB] % R[RC]` (unsigned multi-cycle remainder) |
 
 ### Memory Map (Word-Addressed)
 
@@ -105,15 +107,16 @@ Dynoputer uses fixed-length 32-bit instructions categorized into three encoding 
 ### 2. CPU32_Core.v
 The CPU is built around an explicit multi-cycle finite state machine:
 * **STATE_FETCH_REQ**: Requests memory at `pc` 
-* **STATE_FETCH_WAIT**: Awaits `mem_ready` handshake from SRAM Wrapper
-* **STATE_EXEC**: Decodes opcode, performs ALU operations, does branching, and queues memory or multiply operations
+* **STATE_FETCH_WAIT**: Awaits `mem_ready` handshake from SRAM Wrapper, pre-latches `R[RB]` into `mem_wdata`, and advances `pc` to `pc + 1` (preserving the original `pc` in `mem_addr`).
+* **STATE_EXEC**: Decodes opcode, performs ALU operations, does branching, and queues memory, multiply, or divide operations.
 * **STATE_MEM_WAIT**: Completes data load, store, push, pop, call, call_ptr, or ret operations with SRAM/MMIO.
-* **STATE_MUL**: Executes sequential 32-cycle shift-and-add multiplication (with early exit when remaining multiplier bits are zero).
-* **STATE_HALT**: Halts execution, and raises `cpu_halt` pin.
+* **STATE_MUL**: Executes sequential 32-cycle shift-and-add multiplication (with early exit when remaining multiplier bits are zero), reusing `mem_addr`, `mem_wdata`, the unified barrel shifter, and the shared 33-bit adder.
+* **STATE_DIV**: Executes sequential 32-cycle restoring division/modulo (`DIV`, `DIVU`, `MOD`, `MODU`), reusing `mem_addr` (remainder), `mem_wdata` (quotient), and the shared 33-bit adder.
+* **STATE_DIV_NEG**: Applies two's-complement negation (`0 - result`) when a signed `DIV`/`MOD` result is negative.
+* **STATE_HALT**: Halts execution, restores `pc` to the halted instruction address, and raises `cpu_halt` pin.
 
-* For optimization it features a muxed ALU output in a separate `always @(*)` block and shared add/subtract/bitwise/shift datapaths to reduce area.
-* There is also a mux for the program counter in a separate `always @(*)` block to advance `pc` depending on the instruction.
-* The Stack Pointer is aliased to `R2` (`regs[2]`), starts at `0x0100`, and grows down (first push lands at `255` / `0xFF`).
+* For area and routing congestion optimization on a 3×4 tile, it features a single-read, single-write (1R1W) register file (with async reset only on `R2`/`SP` and `R0` hardwired to 0), one shared 33-bit ALU adder/subtractor (reused for ALU ops, `PC + 1`, `SP +/- 1`, branch/SLT comparisons, `MUL`, and `DIV`), one unified bidirectional barrel shifter (reused by `SHL`/`SHR`/`SRA` and `MUL`), and reuses `mem_addr`/`mem_wdata` for `MUL` and `DIV` instead of separate 32-bit registers.
+* The Stack Pointer is aliased to `R2`, starts at `0x0100`, and grows down (first push lands at `255` / `0xFF`).
 
 ### 3. SPI_Programmer.v
 Allows programs into on-chip SRAM via SPI:
@@ -201,8 +204,8 @@ Image of the CPU outputting 50 to it's pins and entering a halt state.
 
 # FPGA Verification
 Using FPGAs.online by Tiny Tapeout I was able to get my CPU running on real hardware. I ran the FPGA_test.py program on it and it passed the test.
+<img width="622" height="503" alt="fpga2" src="https://github.com/user-attachments/assets/ec4d0ca4-65f0-4e58-9523-004d771c6ea8" />
 
-<img width="622" height="503" alt="fpga2" src="https://github.com/user-attachments/assets/105aa7e9-c534-4565-a5cb-b076dd1f8db3" />
 <img width="658" height="575" alt="fpga" src="https://github.com/user-attachments/assets/a6ee2ed7-c069-43d3-9f97-582d4a672d13" />
 
 
