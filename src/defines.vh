@@ -114,6 +114,11 @@ localparam OP_SLTU = 6'h28; //Ra = (Rb < Rc)
 localparam OP_SLTI = 6'h29; //Ra = Rb < $signed(imm16))
 localparam OP_SLTIU = 6'h2A; //Ra = Rb < sext(imm16)
 
+//divison things
+localparam OP_DIV = 6'h2B; //Ra = $signed(Rb) / $signed(Rc)
+localparam OP_DIVU = 6'h2C; //Ra = Rb / Rc
+localparam OP_MOD = 6'h2D; //Ra = $signed(Rb) % $signed(Rc)
+localparam OP_MODU = 6'h2E; //Ra = Rb % Rc
 
 //stack pointer start
 localparam SP_START = 32'h0100; //grows down starts 256 so when it decrements it actually starts at 255

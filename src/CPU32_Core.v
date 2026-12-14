@@ -38,12 +38,15 @@ localparam [2:0]
     STATE_EXEC = 3'd2,
     STATE_MEM_WAIT = 3'd3,
     STATE_HALT = 3'd4,
-    STATE_MUL = 3'd5;
+    STATE_MUL = 3'd5,
+    STATE_DIV = 3'd6,
+    STATE_DIV_NEG = 3'd7;
 
 reg [2:0] state;
 
-//multiply bit index counter (reuses mem_addr as mul_acc, mem_wdata as mul_b)
+//bit index counter for multiply and divide (reuses mem_addr and mem_wdata)
 reg [4:0] mul_cnt;
+reg div_neg; // 1 if signed DIV/MOD result needs negation
 
 reg [WORD_WIDTH-1:0] instr; // instruction finally
 
@@ -75,6 +78,9 @@ wire op_sp_inc = (opcode == OP_POP || opcode == OP_RET);
 wire op_sp_access = (op_sp_dec || op_sp_inc);
 wire op_needs_sub = (opcode == OP_SUB || opcode == OP_SLT || opcode == OP_SLTU ||
                      op_sub_imm || op_is_branch);
+wire op_is_div_signed = (opcode == OP_DIV || opcode == OP_MOD);
+wire op_is_mod = (opcode == OP_MOD || opcode == OP_MODU);
+wire op_is_div = (op_is_div_signed || opcode == OP_DIVU || opcode == OP_MODU);
 
 // Single-read, single-write register file (r0 hardwired 0, only REG_SP resets)
 wire [REG_SIZE*WORD_WIDTH-1:0] rf_flat;
@@ -115,6 +121,7 @@ always @(*) begin
     case (state)
         STATE_FETCH_WAIT: reg_raddr = mem_rdata[RB_MSB:RB_LSB];
         STATE_MUL: reg_raddr = rb; // keeps mul_a available from regs[rb]
+        STATE_DIV: reg_raddr = rc; // keeps divisor available from regs[rc]
         STATE_MEM_WAIT: reg_raddr = rb; // needed for OP_CALL_PTR target
         STATE_EXEC: begin
             if (opcode == OP_SW) begin
@@ -158,7 +165,9 @@ always @(*) begin
 end
 
 
-// Unified 33-bit ALU adder/subtractor (shared by ALU, PC+1, SP+/-1, and MUL)
+// Unified 33-bit ALU adder/subtractor (shared by ALU, PC+1, SP+/-1, MUL, and DIV)
+wire [WORD_WIDTH-1:0] div_rem_shifted = {mem_addr[WORD_WIDTH-2:0], mem_wdata[WORD_WIDTH-1]};
+
 reg [WORD_WIDTH-1:0] add_op1;
 reg [WORD_WIDTH-1:0] add_op2;
 reg add_sub;
@@ -170,7 +179,7 @@ always @(*) begin
 
     case (state)
         STATE_FETCH_WAIT: begin
-            add_op1 = pc;
+            add_op1 = {16'd0, pc};
             add_op2 = 32'd1;
             add_sub = 1'b0;
         end
@@ -181,11 +190,27 @@ always @(*) begin
             add_sub = 1'b0;
         end
 
+        STATE_DIV: begin
+            add_op1 = div_rem_shifted;
+            add_op2 = reg_rdata; // divisor Rc
+            add_sub = ~(op_is_div_signed && reg_rdata[WORD_WIDTH-1]); // if signed Rc < 0, rem + Rc == rem - |Rc|
+        end
+
+        STATE_DIV_NEG: begin
+            add_op1 = 32'd0;
+            add_op2 = op_is_mod ? mem_addr : mem_wdata;
+            add_sub = 1'b1; // 0 - result
+        end
+
         STATE_EXEC: begin
             if (op_sp_access) begin
                 add_op1 = reg_rdata; // SP
                 add_op2 = 32'd1;
                 add_sub = op_sp_dec;
+            end else if (op_is_div) begin
+                add_op1 = 32'd0;
+                add_op2 = mem_wdata; // Rb
+                add_sub = (op_is_div_signed && mem_wdata[WORD_WIDTH-1]); // |Rb| if signed & negative
             end else begin
                 add_op1 = mem_wdata; // Rb
                 if (opcode == OP_MOV) begin
@@ -215,6 +240,9 @@ wire [WORD_WIDTH-1:0] alu_sum = alu_add33[WORD_WIDTH-1:0];
 wire alu_cout = alu_add33[WORD_WIDTH];
 
 wire mul_done = (mem_wdata[WORD_WIDTH-1:1] == {(WORD_WIDTH-1){1'b0}}) || (mul_cnt == 5'd31);
+wire div_q_bit = alu_cout;
+wire [WORD_WIDTH-1:0] div_next_rem = div_q_bit ? alu_sum : div_rem_shifted;
+wire [WORD_WIDTH-1:0] div_next_quo = {mem_wdata[WORD_WIDTH-2:0], div_q_bit};
 
 //bitwise (Rb is in mem_wdata)
 wire [WORD_WIDTH-1:0] bitwise_op2 = op_imm_bit ? imm_zext : reg_rdata;
@@ -316,6 +344,20 @@ always @(*) begin
             end
         end
 
+        STATE_DIV: begin
+            if (mul_cnt == 5'd31 && !div_neg) begin
+                rf_we = 1'b1;
+                rf_waddr = ra;
+                rf_wdata = op_is_mod ? div_next_rem : div_next_quo;
+            end
+        end
+
+        STATE_DIV_NEG: begin
+            rf_we = 1'b1;
+            rf_waddr = ra;
+            rf_wdata = alu_sum;
+        end
+
         default: begin
             rf_we = 1'b0;
         end
@@ -329,10 +371,16 @@ always @(posedge clk) begin
         instr <= mem_rdata;
     end
 
-    if (state == STATE_EXEC && opcode == OP_MUL) begin
+    if (state == STATE_EXEC && (opcode == OP_MUL || op_is_div)) begin
         mul_cnt <= 5'd0;
-    end else if (state == STATE_MUL) begin
+    end else if (state == STATE_MUL || state == STATE_DIV) begin
         mul_cnt <= mul_cnt + 5'd1;
+    end
+
+    if (state == STATE_EXEC && op_is_div) begin
+        div_neg <= op_is_div_signed
+            ? (op_is_mod ? mem_wdata[WORD_WIDTH-1] : ((mem_wdata[WORD_WIDTH-1] ^ reg_rdata[WORD_WIDTH-1]) && (reg_rdata != 32'd0)))
+            : 1'b0;
     end
 end
 
@@ -342,7 +390,7 @@ always @(posedge clk or negedge rst_n) begin
     //resets everything to default
     if (!rst_n) begin
         state <= STATE_FETCH_REQ;
-        pc <= {WORD_WIDTH{1'b0}};
+        pc <= 16'd0;
 
         mem_req <= 1'b0;
         mem_wq <= 1'b0;
@@ -362,7 +410,7 @@ always @(posedge clk or negedge rst_n) begin
                 if (en) begin
                     mem_req <= 1'b1;
                     mem_wq <= 1'b0;
-                    mem_addr <= pc;
+                    mem_addr <= {16'd0, pc};
                     state <= STATE_FETCH_WAIT;
                 end
             end
@@ -372,7 +420,7 @@ always @(posedge clk or negedge rst_n) begin
                     mem_req <= 1'b0;
                     mem_wq <= 1'b0;
                     mem_wdata <= reg_rdata; // pre-fetch Rb; mem_addr keeps old_pc
-                    pc <= alu_sum; // pc + 1
+                    pc <= alu_sum[15:0]; // pc + 1
                     state <= STATE_EXEC;
                 end
             end
@@ -386,7 +434,7 @@ always @(posedge clk or negedge rst_n) begin
 
                     // halts
                     OP_HALT: begin
-                        pc <= mem_addr; // restore halt instruction pc
+                        pc <= mem_addr[15:0]; // restore halt instruction pc
                         halt <= 1'b1;
                         state <= STATE_HALT;
                     end
@@ -405,6 +453,12 @@ always @(posedge clk or negedge rst_n) begin
                         mem_addr <= 32'd0; // reuse mem_addr as mul_acc
                         mem_wdata <= reg_rdata; // reuse mem_wdata as mul_b (Rc)
                         state <= STATE_MUL;
+                    end
+
+                    OP_DIV, OP_DIVU, OP_MOD, OP_MODU: begin
+                        mem_addr <= 32'd0; // reuse mem_addr as remainder
+                        mem_wdata <= alu_sum; // |Rb| for signed, Rb for unsigned
+                        state <= STATE_DIV;
                     end
 
                     //Read/write memory
@@ -444,18 +498,18 @@ always @(posedge clk or negedge rst_n) begin
 
                     //Jumps
                     OP_JMP: begin
-                        pc <= jump_target;
+                        pc <= jump_target[15:0];
                         state <= STATE_FETCH_REQ;
                     end
 
                     OP_JMP_PTR: begin
-                        pc <= mem_wdata; // Rb
+                        pc <= mem_wdata[15:0]; // Rb
                         state <= STATE_FETCH_REQ;
                     end
 
                     OP_BEQ, OP_BNE, OP_BLT, OP_BGE, OP_BLTU, OP_BGEU: begin
                         if (branch_taken) begin
-                            pc <= branch_target;
+                            pc <= branch_target[15:0];
                         end
                         state <= STATE_FETCH_REQ;
                     end
@@ -464,7 +518,7 @@ always @(posedge clk or negedge rst_n) begin
                         mem_req <= 1'b1;
                         mem_wq <= 1'b1;
 
-                        mem_wdata <= pc; // already old_pc + 1
+                        mem_wdata <= {16'd0, pc}; // already old_pc + 1
                         mem_addr <= alu_sum; // SP - 1
                         state <= STATE_MEM_WAIT;
                     end
@@ -484,7 +538,7 @@ always @(posedge clk or negedge rst_n) begin
                     end
 
                     default: begin //halts if nothing matches for opcode
-                        pc <= mem_addr;
+                        pc <= mem_addr[15:0];
                         halt <= 1'b1;
                         state <= STATE_HALT;
                     end
@@ -494,11 +548,11 @@ always @(posedge clk or negedge rst_n) begin
             STATE_MEM_WAIT: begin
                 if (mem_ready) begin
                     if (opcode == OP_CALL) begin
-                        pc <= jump_target;
+                        pc <= jump_target[15:0];
                     end else if (opcode == OP_CALL_PTR) begin
-                        pc <= reg_rdata; // Rb
+                        pc <= reg_rdata[15:0]; // Rb
                     end else if (opcode == OP_RET) begin
-                        pc <= mem_rdata;
+                        pc <= mem_rdata[15:0];
                     end
 
                     mem_req <= 1'b0;
@@ -514,6 +568,18 @@ always @(posedge clk or negedge rst_n) begin
                     mem_addr <= alu_sum;
                     mem_wdata <= {1'b0, mem_wdata[WORD_WIDTH-1:1]};
                 end
+            end
+
+            STATE_DIV: begin
+                mem_addr <= div_next_rem;
+                mem_wdata <= div_next_quo;
+                if (mul_cnt == 5'd31) begin
+                    state <= div_neg ? STATE_DIV_NEG : STATE_FETCH_REQ;
+                end
+            end
+
+            STATE_DIV_NEG: begin
+                state <= STATE_FETCH_REQ;
             end
 
             STATE_HALT: begin
