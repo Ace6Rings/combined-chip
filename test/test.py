@@ -96,9 +96,17 @@ DYNO_LI   = 0x11
 DYNO_LUI  = 0x12
 DYNO_LW   = 0x13
 DYNO_SW   = 0x14
+DYNO_PUSH = 0x17
+DYNO_POP  = 0x18
+DYNO_BEQ  = 0x1B
+DYNO_BLT  = 0x1D
+DYNO_CALL = 0x21
+DYNO_RET  = 0x22
 DYNO_IN   = 0x25
 DYNO_OUT  = 0x26
+DYNO_DIV  = 0x2B
 DYNO_DIVU = 0x2C
+DYNO_MOD  = 0x2D
 
 
 def dyno_enc_r(op, ra=0, rb=0, rc=0):
@@ -107,6 +115,10 @@ def dyno_enc_r(op, ra=0, rb=0, rc=0):
 
 def dyno_enc_i(op, ra=0, rb=0, imm16=0):
     return ((op & 0x3F) << 26) | ((ra & 0x1F) << 21) | ((rb & 0x1F) << 16) | (imm16 & 0xFFFF)
+
+
+def dyno_enc_j(op, addr26=0):
+    return ((op & 0x3F) << 26) | (addr26 & 0x3FFFFFF)
 
 
 def dyno_to_spi_bytes(start_addr, words):
@@ -285,6 +297,20 @@ async def test_ace_cordic_linear(dut):
     ]
 
 
+@cocotb.test()
+async def test_ace_jal_jalr(dut):
+    prog = [
+        ace_ctrl(ACE_JAL, rd=14, imm=4),          # 0: R14=1, PC=4
+        ace_ctrl(ACE_OUT, rs1=1, rs2=2),          # 1: OUT {R2, R1}
+        ACE_HALT,                                 # 2: HALT
+        ace_ctrl(ACE_LDI, 2, imm=0x0BAD),         # 3: skipped
+        ace_ctrl(ACE_LDI, 1, imm=0x1111),         # 4: R1=0x1111
+        ace_ctrl(ACE_LDI, 2, imm=0x2222),         # 5: R2=0x2222
+        ace_ctrl(ACE_JALR, rd=15, rs1=14, imm=0), # 6: R15=7, PC=R14=1
+    ]
+    assert await ace_run_program(dut, prog, 1) == [0x22221111]
+
+
 # ============================================================================
 # DynoPuter Tests (core_sel = 1)
 # ============================================================================
@@ -386,3 +412,63 @@ async def test_core_switching_and_isolation(dut):
     ], 1, start_clk=False)
     assert res_ace_2 == [0x00990099]
     assert int(dut.uio_oe.value) == 0x00
+
+
+@cocotb.test()
+async def test_dyno_stack_call_div_and_debug_pc(dut):
+    await reset_dyno(dut)
+
+    program = dyno_to_spi_bytes(0x00, [
+        dyno_enc_j(DYNO_CALL, addr26=3),                 # 0: CALL 3 (push PC=1)
+        dyno_enc_r(DYNO_OUT, rb=6),                      # 1: OUT R6
+        dyno_enc_r(DYNO_HALT),                           # 2: HALT at PC=2
+        dyno_enc_i(DYNO_ADDI, ra=1, rb=0, imm16=0xFFF1), # 3: R1 = -15
+        dyno_enc_i(DYNO_LI, ra=2, imm16=4),              # 4: R2 = 4
+        dyno_enc_r(DYNO_DIV, ra=3, rb=1, rc=2),          # 5: R3 = -3
+        dyno_enc_r(DYNO_MOD, ra=4, rb=1, rc=2),          # 6: R4 = -3
+        dyno_enc_r(DYNO_PUSH, rb=3),                     # 7: push -3
+        dyno_enc_r(DYNO_POP, ra=5),                      # 8: R5 = -3
+        dyno_enc_r(DYNO_ADD, ra=6, rb=4, rc=5),          # 9: R6 = -6
+        dyno_enc_i(DYNO_ADDI, ra=6, rb=6, imm16=10),     # 10: R6 = 4
+        dyno_enc_r(DYNO_RET),                            # 11: RET -> PC=1
+    ])
+    await dyno_spi_write(dut, program)
+    await ClockCycles(dut.clk, 220)
+
+    assert int(dut.uo_out.value) == 4, f"expect 4, got {int(dut.uo_out.value)}"
+    assert (int(dut.uio_out.value) & 0x01) == 1, "DynoPuter did not halt"
+
+    # Toggle debug_select (ui_in[6]=1) to inspect halted PC == 2
+    base_ui = int(dut.ui_in.value)
+    dut.ui_in.value = base_ui | 0x40
+    await ClockCycles(dut.clk, 1)
+    assert int(dut.uo_out.value) == 2, f"expect PC=2, got {int(dut.uo_out.value)}"
+
+
+@cocotb.test()
+async def test_dyno_uart_and_cycle_cnt(dut):
+    await reset_dyno(dut)
+
+    program = dyno_to_spi_bytes(0x00, [
+        dyno_enc_i(DYNO_LW, ra=1, rb=0, imm16=0x1000),   # R1 = cycle_cnt (>0)
+        dyno_enc_i(DYNO_LI, ra=2, imm16=4),              # baud_div = 4
+        dyno_enc_i(DYNO_SW, ra=2, rb=0, imm16=0x1018),   # MMIO_UART_BAUD = 4
+        dyno_enc_i(DYNO_LI, ra=3, imm16=0x5A),           # TX byte = 0x5A
+        dyno_enc_i(DYNO_SW, ra=3, rb=0, imm16=0x1010),   # start UART_TX
+        dyno_enc_r(DYNO_OUT, rb=1),
+        dyno_enc_r(DYNO_HALT),
+    ])
+    await dyno_spi_write(dut, program)
+
+    saw_tx_start_bit = False
+    for _ in range(80):
+        await ClockCycles(dut.clk, 1)
+        if ((int(dut.uio_out.value) >> 4) & 1) == 0:
+            saw_tx_start_bit = True
+            break
+
+    await ClockCycles(dut.clk, 60)
+    assert saw_tx_start_bit, "UART TX (uio_out[4]) never transmitted start bit"
+    assert (int(dut.uio_out.value) & 0x01) == 1, "DynoPuter did not halt"
+    assert int(dut.uo_out.value) != 0, "MMIO_CYCLE_CNT returned 0"
+
