@@ -136,16 +136,13 @@ always @(*) begin
     endcase
 end
 
-wire [WORD_WIDTH-1:0] reg_rdata = ({27'd0, reg_raddr} < REG_SIZE)
-    ? rf_flat[({27'd0, reg_raddr} * WORD_WIDTH) +: WORD_WIDTH]
-    : {WORD_WIDTH{1'b0}};
+wire [WORD_WIDTH-1:0] reg_rdata = rf_flat[({27'd0, reg_raddr} * WORD_WIDTH) +: WORD_WIDTH];
 
 
-// Unified bidirectional barrel shifter (shared by SHL/SHR/SRA in EXEC and a<<mul_cnt in MUL)
-wire shift_left_en = (state == STATE_MUL) ? 1'b1 : op_is_shl;
-wire shift_sra_en = (state == STATE_MUL) ? 1'b0 : op_is_sra;
-wire [WORD_WIDTH-1:0] shift_src = (state == STATE_MUL) ? reg_rdata : mem_wdata;
-wire [4:0] shift_amt = (state == STATE_MUL) ? mul_cnt : (op_imm_shift ? imm16[4:0] : reg_rdata[4:0]);
+wire shift_left_en = op_is_shl;
+wire shift_sra_en = op_is_sra;
+wire [WORD_WIDTH-1:0] shift_src = mem_wdata;
+wire [4:0] shift_amt = op_imm_shift ? imm16[4:0] : reg_rdata[4:0];
 
 reg [WORD_WIDTH-1:0] shift_in;
 always @(*) begin
@@ -185,8 +182,8 @@ always @(*) begin
         end
 
         STATE_MUL: begin
-            add_op1 = mem_addr; // mul_acc
-            add_op2 = mem_wdata[0] ? shift_res : 32'd0; // mul_b[0] ? (mul_a << mul_cnt) : 0
+            add_op1 = {mem_addr[WORD_WIDTH-2:0], 1'b0}; // mul_acc << 1
+            add_op2 = mem_wdata[WORD_WIDTH-1] ? reg_rdata : 32'd0; // mul_b[31] ? mul_a : 0
             add_sub = 1'b0;
         end
 
@@ -239,7 +236,7 @@ wire [WORD_WIDTH:0] alu_add33 = {1'b0, add_op1} + {1'b0, add_op2_inv} + {{WORD_W
 wire [WORD_WIDTH-1:0] alu_sum = alu_add33[WORD_WIDTH-1:0];
 wire alu_cout = alu_add33[WORD_WIDTH];
 
-wire mul_done = (mem_wdata[WORD_WIDTH-1:1] == {(WORD_WIDTH-1){1'b0}}) || (mul_cnt == 5'd31);
+wire mul_done = (mul_cnt == 5'd31);
 wire div_q_bit = alu_cout;
 wire [WORD_WIDTH-1:0] div_next_rem = div_q_bit ? alu_sum : div_rem_shifted;
 wire [WORD_WIDTH-1:0] div_next_quo = {mem_wdata[WORD_WIDTH-2:0], div_q_bit};
@@ -562,11 +559,10 @@ always @(posedge clk or negedge rst_n) begin
             end
 
             STATE_MUL: begin
+                mem_addr <= alu_sum;
+                mem_wdata <= {mem_wdata[WORD_WIDTH-2:0], 1'b0};
                 if (mul_done) begin
                     state <= STATE_FETCH_REQ;
-                end else begin
-                    mem_addr <= alu_sum;
-                    mem_wdata <= {1'b0, mem_wdata[WORD_WIDTH-1:1]};
                 end
             end
 
