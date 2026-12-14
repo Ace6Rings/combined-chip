@@ -14,6 +14,7 @@
   "GRT_LAYER_ADJUSTMENTS": [0.0, 0.0, 0.0, 0.25, 0.0],
   "GRT_ALLOW_CONGESTION": 0,
   "GRT_OVERFLOW_ITERS": 200,
+  "GRT_ADJUSTMENT": 0.1,
   "MAX_FANOUT_CONSTRAINT": 16,
 
   "//": "100.0 ns == 10 MHz matching info.yaml (use 115.0 if keeping unpatched CPU32_Core.v)",
