@@ -26,7 +26,7 @@ module CPU32_Core(
     output reg out_sig, // pulse when io out
     output reg [WORD_WIDTH-1:0] out_data, //32 bit, might just decide to use lower 16 bits
     input wire [7:0] in_data, //input pins
-    output reg [WORD_WIDTH-1:0] pc
+    output reg [15:0] pc
 );
 
 integer k;
