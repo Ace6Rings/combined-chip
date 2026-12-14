@@ -1,261 +1,111 @@
 /*
- * Copyright (c) 2026 Johnny Chen
+ * Combined TinyTapeout Top Module: AceputerV2 + DynoPuter
  * SPDX-License-Identifier: Apache-2.0
  */
 
 `default_nettype none
-`include "defines.vh"
 
-module tt_um_Dynoputer (
-    input  wire [7:0] ui_in,    // Dedicated inputs
+module tt_um_ace_dynoputer (
+    input  wire [7:0] ui_in,    // Dedicated inputs (ui_in[7] = core_sel: 0=AceputerV2, 1=DynoPuter)
     output wire [7:0] uo_out,   // Dedicated outputs
     input  wire [7:0] uio_in,   // IOs: Input path
     output wire [7:0] uio_out,  // IOs: Output path
     output wire [7:0] uio_oe,   // IOs: Enable path (active high: 0=input, 1=output)
-    input  wire       ena,      // always 1 when the design is powered, so you can ignore it
+    input  wire       ena,      // always 1 when the design is powered
     input  wire       clk,      // clock
-    input  wire       rst_n     // reset_n - low to reset
+    input  wire       rst_n     // reset_n - low to reset (kept clean, un-gated)
 );
 
-  wire spi_cs_n = ui_in[0];
-  wire spi_sclk = ui_in[1];
-  wire spi_mosi = ui_in[2];
-  wire cpu_en_input = ui_in[3];
-  wire [1:0] byte_select = ui_in[5:4]; // switch between the total 32 bits
-  wire debug_select = ui_in[6]; // 1 for pc on the out
+    wire core_sel = ui_in[7]; // 0 = AceputerV2, 1 = DynoPuter
 
-  wire cpu_run_en = ena && cpu_en_input;
+    // Input gating when inactive (keeps rst_n clean without combinational reset gating)
+    wire [7:0] ace_ui_in   = core_sel ? 8'b0000_0010 : {2'b00, ui_in[5:0]}; // idle cs_n=1, sclk=0, mosi=0
+    wire       ace_ena     = ena & ~core_sel;
+    wire [7:0] ace_uio_in  = 8'b0000_0000;
 
-  assign uio_oe = 8'b00010111; // uio[4], uio[2:0] outputs; uio[7:5], uio[3] inputs
+    wire [7:0] dyno_ui_in  = core_sel ? {1'b0, ui_in[6:0]} : 8'b0000_0001; // idle spi_cs_n=1, sclk=0, mosi=0, cpu_en=0
+    wire       dyno_ena    = ena & core_sel;
+    wire [7:0] dyno_uio_in = core_sel ? uio_in : 8'b0010_0000;             // idle uart_rx (uio_in[5]) = 1
 
+    // Core outputs
+    wire [7:0] ace_uo_out,  ace_uio_out,  ace_uio_oe;
+    wire [7:0] dyno_uo_out, dyno_uio_out, dyno_uio_oe;
 
-  // itneterconnect wires
-  // SPI Programming
-  wire prog_active;
-  wire prog_mem_req;
-  wire prog_mem_wq;
-  wire [ADDR_WIDTH-1:0] prog_mem_addr;
-  wire [WORD_WIDTH-1:0] prog_mem_wdata;
-  
-  //cpu memory wires
-  wire cpu_mem_req;
-  wire cpu_mem_wq;
-  wire [WORD_WIDTH-1:0] cpu_mem_addr; //REMINDER to truncate down to a byte
-  wire [WORD_WIDTH-1:0] cpu_mem_wdata;
+    // Shared SRAM buses
+    wire        ace_sram_req;
+    wire [8:0]  ace_sram_addr;
+    wire [1:0]  ace_sram_req_type;
+    wire [31:0] ace_sram_w_data;
+    wire [31:0] ace_sram_out;
+    wire        ace_sram_rdy;
+    wire        ace_sram_dat_rdy;
 
-  //sram wires
-  wire [WORD_WIDTH-1:0] sram_rdata;
-  wire sram_ready;
+    wire        dyno_mem_req;
+    wire        dyno_mem_wq;
+    wire [7:0]  dyno_mem_addr;
+    wire [31:0] dyno_mem_wdata;
+    wire [31:0] dyno_sram_rdata;
+    wire        dyno_sram_ready;
 
-  //cpu outputs
-  wire cpu_halt;
-  wire cpu_out_sig;
-  wire [WORD_WIDTH-1:0] cpu_out_data;
-  wire [WORD_WIDTH-1:0] cpu_pc;
+    ace_top u_aceputer (
+        .ui_in         (ace_ui_in),
+        .uo_out        (ace_uo_out),
+        .uio_in        (ace_uio_in),
+        .uio_out       (ace_uio_out),
+        .uio_oe        (ace_uio_oe),
+        .ena           (ace_ena),
+        .clk           (clk),
+        .rst_n         (rst_n),
+        .sram_req      (ace_sram_req),
+        .sram_addr     (ace_sram_addr),
+        .sram_req_type (ace_sram_req_type),
+        .sram_w_data   (ace_sram_w_data),
+        .sram_out      (ace_sram_out),
+        .sram_rdy      (ace_sram_rdy & ~core_sel),
+        .sram_dat_rdy  (ace_sram_dat_rdy & ~core_sel)
+    );
 
-wire cpu_rst_n = rst_n && !prog_active; // resets when programmer active
-wire [7:0] cpu_inputs = {4'b0000, uio_in[7:6], uio_in[3], ui_in[7]};
+    dyno_top u_dynoputer (
+        .ui_in         (dyno_ui_in),
+        .uo_out        (dyno_uo_out),
+        .uio_in        (dyno_uio_in),
+        .uio_out       (dyno_uio_out),
+        .uio_oe        (dyno_uio_oe),
+        .ena           (dyno_ena),
+        .clk           (clk),
+        .rst_n         (rst_n),
+        .mem_req       (dyno_mem_req),
+        .mem_wq        (dyno_mem_wq),
+        .mem_addr      (dyno_mem_addr),
+        .mem_wdata     (dyno_mem_wdata),
+        .sram_rdata    (dyno_sram_rdata),
+        .sram_ready    (dyno_sram_ready & core_sel)
+    );
 
-// MMIO decode (>= 0x1000)
-wire cpu_is_mmio = !prog_active && cpu_mem_req && (cpu_mem_addr >= MMIO_BASE_ADDR);
+    shared_sram_wrapper u_shared_sram (
+        .clk           (clk),
+        .rst_n         (rst_n),
+        .core_sel      (core_sel),
+        .sram_req      (ace_sram_req & ~core_sel),
+        .req_sram_addr (ace_sram_addr),
+        .sram_w_data   (ace_sram_w_data),
+        .sram_req_type (ace_sram_req_type),
+        .sram_rdy      (ace_sram_rdy),
+        .sram_dat_rdy  (ace_sram_dat_rdy),
+        .sram_out      (ace_sram_out),
+        .mem_req       (dyno_mem_req & core_sel),
+        .mem_wq        (dyno_mem_wq),
+        .mem_addr      (dyno_mem_addr),
+        .mem_wdata     (dyno_mem_wdata),
+        .mem_rdata     (dyno_sram_rdata),
+        .mem_ready     (dyno_sram_ready)
+    );
 
-// switching between who has control over sram (programmer vs cpu, gated during MMIO)
-wire mem_req = prog_active ? prog_mem_req : (cpu_is_mmio ? 1'b0 : cpu_mem_req);
-wire mem_wq = prog_active ? prog_mem_wq : cpu_mem_wq;
-wire [7:0] mem_addr = prog_active ? prog_mem_addr : cpu_mem_addr[7:0];
-wire [WORD_WIDTH-1:0] mem_wdata = prog_active ? prog_mem_wdata : cpu_mem_wdata;
+    // Output & tri-state multiplexers
+    assign uo_out  = core_sel ? dyno_uo_out  : ace_uo_out;
+    assign uio_out = core_sel ? dyno_uio_out : ace_uio_out;
+    assign uio_oe  = core_sel ? dyno_uio_oe  : ace_uio_oe;
 
-// Free-running 32-bit cycle counter (0x1000) & UART MMIO (0x1010..0x1018)
-reg [WORD_WIDTH-1:0] cycle_cnt;
-reg [WORD_WIDTH-1:0] mmio_rdata;
-reg mmio_ready;
-
-reg uart_tx_start;
-reg [7:0] uart_tx_data;
-reg [15:0] uart_baud_div;
-wire uart_tx_pin;
-wire uart_tx_busy;
-
-wire uart_rx_pin = uio_in[5];
-wire [7:0] uart_rx_byte;
-wire uart_rx_done;
-reg [7:0] uart_rx_buf;
-reg uart_rx_valid;
-reg uart_rx_overrun;
-
-wire mmio_rx_read = cpu_is_mmio && !mmio_ready && !cpu_mem_wq && (cpu_mem_addr == MMIO_UART_DATA);
-
-always @(posedge clk or negedge cpu_rst_n) begin
-  if (!cpu_rst_n) begin
-    cycle_cnt <= 32'd0;
-    mmio_rdata <= 32'd0;
-    mmio_ready <= 1'b0;
-    uart_tx_start <= 1'b0;
-    uart_tx_data <= 8'd0;
-    uart_baud_div <= 16'd87; //~115200 baud at 10 MHz
-    uart_rx_buf <= 8'd0;
-    uart_rx_valid <= 1'b0;
-    uart_rx_overrun <= 1'b0;
-
-  end else begin
-    cycle_cnt <= cycle_cnt + 32'd1;
-    uart_tx_start <= 1'b0;
-
-    if (cpu_is_mmio && !mmio_ready) begin
-      mmio_ready <= 1'b1;
-
-      if (cpu_mem_wq) begin
-              case (cpu_mem_addr)
-                MMIO_UART_DATA: begin
-                  if (!uart_tx_busy) begin
-                    uart_tx_data <= cpu_mem_wdata[7:0];
-                    uart_tx_start <= 1'b1;
-                  end
-                end
-                MMIO_UART_BAUD: uart_baud_div <= cpu_mem_wdata[15:0];
-                default: ;
-              endcase
-            end else begin
-              case (cpu_mem_addr)
-                MMIO_CYCLE_CNT: mmio_rdata <= cycle_cnt;
-                MMIO_UART_DATA: begin
-                  mmio_rdata <= {24'd0, uart_rx_buf};
-                  uart_rx_valid <= 1'b0;
-                  uart_rx_overrun <= 1'b0;
-                end
-                MMIO_UART_STATUS: mmio_rdata <= {29'd0, uart_rx_overrun, uart_rx_valid, uart_tx_busy};
-                MMIO_UART_BAUD: mmio_rdata <= {16'd0, uart_baud_div};
-                default: mmio_rdata <= 32'd0;
-              endcase
-            end
-    end else begin
-      mmio_ready <= 1'b0;
-    end
-
-    if (uart_rx_done) begin
-      if (uart_rx_valid && !mmio_rx_read) begin
-        uart_rx_overrun <= 1'b1;
-      end
-      uart_rx_buf <= uart_rx_byte;
-      uart_rx_valid <= 1'b1;
-    end
-  end
-end
-
-  UART_TX u_uart_tx (
-  .clk (clk),
-  .rst_n (cpu_rst_n),
-  .tx_start (uart_tx_start),
-  .tx_data (uart_tx_data),
-  .baud_div (uart_baud_div),
-  .tx (uart_tx_pin),
-  .tx_busy (uart_tx_busy)
-  );
-
-  UART_RX u_uart_rx (
-  .clk (clk),
-  .rst_n (cpu_rst_n),
-  .rx (uart_rx_pin),
-  .baud_div (uart_baud_div),
-  .rx_data (uart_rx_byte),
-  .rx_valid_pulse (uart_rx_done)
-  );
-
-  wire [WORD_WIDTH-1:0] cpu_mem_rdata = cpu_is_mmio ? mmio_rdata : sram_rdata;
-  wire cpu_mem_ready = cpu_is_mmio ? mmio_ready : sram_ready;
-
-  SPI_Programmer spi_programmer(
-    .clk(clk),
-    .rst_n(rst_n),
-    .spi_cs_n(spi_cs_n),
-    .spi_sclk(spi_sclk),
-    .spi_mosi(spi_mosi),
-    
-    .prog_active(prog_active),
-
-    .mem_req(prog_mem_req),
-    .mem_wq(prog_mem_wq),
-    .mem_addr(prog_mem_addr),
-    .mem_wdata(prog_mem_wdata),
-    .mem_ready(sram_ready)
-  );
-
-  CPU32_Core cpu_main(
-    .clk(clk),
-    .rst_n(cpu_rst_n),
-    .en(cpu_run_en),
-
-    .mem_req(cpu_mem_req),
-    .mem_wq(cpu_mem_wq),
-    .mem_addr(cpu_mem_addr),
-
-    .mem_wdata(cpu_mem_wdata),
-    .mem_rdata(cpu_mem_rdata),
-
-    .mem_ready(cpu_mem_ready),
-
-    .halt(cpu_halt),
-    .out_sig(cpu_out_sig),
-    .out_data(cpu_out_data),
-    .in_data(cpu_inputs),
-    .pc(cpu_pc)
-  );
-
-  SRAM_Wrapper u_sram_ctrl (
-    .clk(clk),
-    .rst_n(rst_n),
-
-    .mem_req(mem_req),
-    .mem_wq(mem_wq),
-    .mem_addr(mem_addr),
-    .mem_wdata(mem_wdata),
-    .mem_rdata(sram_rdata),
-    
-    .mem_ready(sram_ready)
-  );
-
-  reg [WORD_WIDTH-1:0] latched_out_data;
-
-  always @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      latched_out_data <= 32'd0;
-    end else if (cpu_out_sig) begin
-      latched_out_data <= cpu_out_data;
-    end
-  end
-
-  reg [7:0] selected_out_byte;
-  reg [7:0] selected_pc_byte;
-
-
-  always @(*) begin
-    case (byte_select)
-      2'b00: selected_out_byte = latched_out_data[7:0]; // (LSB)
-      2'b01: selected_out_byte = latched_out_data[15:8]; // 
-      2'b10: selected_out_byte = latched_out_data[23:16]; // 
-      2'b11: selected_out_byte = latched_out_data[31:24]; // (MSB)
-    endcase
-    case (byte_select)
-      2'b00: selected_pc_byte = cpu_pc[7:0];
-      2'b01: selected_pc_byte = cpu_pc[15:8];
-      2'b10: selected_pc_byte = cpu_pc[23:16];
-      2'b11: selected_pc_byte = cpu_pc[31:24];
-    endcase
-  end
-
-  assign uo_out = debug_select ? selected_pc_byte : selected_out_byte;
-
-  assign uio_out[0] = cpu_halt;
-  assign uio_out[1] = cpu_out_sig;
-  assign uio_out[2] = prog_active;
-  assign uio_out[3] = 1'b0;
-  assign uio_out[4] = uart_tx_pin;
-  assign uio_out[7:5] = 3'b000;
-  
-
-  // List all unused inputs to prevent warnings
-  wire _unused = &{uio_in[4], uio_in[2:0], 1'b0};
-
-  (* keep *) art_top u_art_top ();
-  (* keep *) art_bottom u_art_bottom ();
 endmodule
+
+`default_nettype wire
