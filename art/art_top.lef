@@ -1,0 +1,14 @@
+VERSION 5.7 ;
+BUSBITCHARS "[]" ;
+DIVIDERCHAR "/" ;
+MACRO art_top
+  CLASS BLOCK ;
+  ORIGIN 0 0 ;
+  FOREIGN art_top 0 0 ;
+  SIZE 45.900 BY 10.700 ;
+  OBS
+    LAYER Metal3 ;
+      RECT 0.000 0.000 45.900 10.700 ;
+  END
+END art_top
+END LIBRARY
