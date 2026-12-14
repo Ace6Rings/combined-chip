@@ -1,33 +1,116 @@
-# SPDX-FileCopyrightText: © 2024 Tiny Tapeout
+# SPDX-FileCopyrightText: © 2026 Steven Xie & Johnny Chen
 # SPDX-License-Identifier: Apache-2.0
 
 import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles
 
-# 6-bit opcodes from defines.vh
-OP_NOP = 0x00
-OP_HALT = 0x01
-OP_ADD = 0x02
-OP_SUB = 0x03
-OP_ADDI = 0x04
-OP_LI = 0x11
-OP_LUI = 0x12
-OP_LW = 0x13
-OP_SW = 0x14
-OP_OUT = 0x26
+CLK_NS = 100  # 10 MHz (matches info.yaml and config.json)
+
+CORE_SEL_ACE  = 0x00  # ui_in[7] = 0 -> AceputerV2
+CORE_SEL_DYNO = 0x80  # ui_in[7] = 1 -> DynoPuter
+
+# ============================================================================
+# AceputerV2 ISA & QSPI Helpers (core_sel = 0)
+# ============================================================================
+ACE_NOP, ACE_LDI, ACE_LOAD, ACE_STORE, ACE_BR, ACE_JAL, ACE_JALR, ACE_HALT_OP, ACE_OUT, ACE_MOV = range(10)
+ACE_ADD, ACE_ADC, ACE_SUB, ACE_CMP, ACE_AND, ACE_OR, ACE_XOR, ACE_NOT, ACE_SHL, ACE_SHR, ACE_ASR = range(11)
+CORDIC_SINCOS, CORDIC_ATAN, CORDIC_MAG, CORDIC_ROT, CORDIC_MUL, CORDIC_DIV = range(6)
+CORDIC_ACCEL = 0
+ACE_EQ, ACE_NE, ACE_MI, ACE_VS, ACE_LT = 0, 1, 4, 6, 10
+
+ace_enc   = lambda op, sub, rd=0, rs1=0, rs2=0, imm=0: ((op & 3) << 30) | ((sub & 0xF) << 26) | ((rd & 0xF) << 22) | ((rs1 & 0xF) << 18) | ((rs2 & 0xF) << 14) | (imm & 0x3FFF)
+ace_ctrl  = lambda sub, rd=0, rs1=0, rs2=0, imm=0: ace_enc(0, sub, rd, rs1, rs2, imm)
+ace_alu   = lambda sub, rd=0, rs1=0, rs2=0:        ace_enc(1, sub, rd, rs1, rs2, 0)
+ace_alui  = lambda sub, rd=0, rs1=0, imm=0:        ace_enc(2, sub, rd, rs1, 0, imm)
+ace_accel = lambda sub, rd1=0, rs1=0, rs2=0, rd2=0, rs3=0, aid=CORDIC_ACCEL: ace_enc(
+    3, sub, rd1, rs1, rs2, ((rd2 & 0xF) << 10) | ((rs3 & 0xF) << 6) | (aid & 0x3)
+)
+ACE_HALT = ace_ctrl(ACE_HALT_OP)
+
+ACE_MAGIC    = 0x2856A7BC  # 676767676: start upload (IDLE -> PROGRAM)
+ACE_END_PROG = 0x30000000  # end upload (PROGRAM -> ACTIVE)
+ACE_CS_HIGH  = CORE_SEL_ACE | 0x02  # ui_in[1] = 1 (idle), ui_in[7] = 0
 
 
-def enc_r(op, ra=0, rb=0, rc=0):
+def ace_qspi_miso(dut):
+    return int(dut.uo_out.value) & 0xF
+
+
+async def reset_ace(dut, start_clk=True):
+    if start_clk:
+        cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    dut.ena.value = 1
+    dut.uio_in.value = 0
+    dut.ui_in.value = ACE_CS_HIGH
+    dut.rst_n.value = 0
+    await ClockCycles(dut.clk, 5)
+    dut.rst_n.value = 1
+    await ClockCycles(dut.clk, 5)
+
+
+async def ace_send_word(dut, word=0):
+    rx = 0
+    dut.ui_in.value = CORE_SEL_ACE | 0x00
+    await ClockCycles(dut.clk, 4)
+    for shift in range(28, -1, -4):
+        nib = (word >> shift) & 0xF
+        dut.ui_in.value = CORE_SEL_ACE | (nib << 2) | 0x00
+        await ClockCycles(dut.clk, 4)
+        rx = (rx << 4) | ace_qspi_miso(dut)
+        dut.ui_in.value = CORE_SEL_ACE | (nib << 2) | 0x01
+        await ClockCycles(dut.clk, 4)
+    dut.ui_in.value = ACE_CS_HIGH
+    await ClockCycles(dut.clk, 6)
+    return rx
+
+
+async def ace_run_program(dut, program, n_outputs, start_clk=True):
+    await reset_ace(dut, start_clk=start_clk)
+    seen = []
+
+    for word in [ACE_MAGIC] + program + [ACE_END_PROG]:
+        await ace_send_word(dut, word)
+
+    for i in range(n_outputs):
+        wait = (45 * len(program) + 200) if i == 0 else max(250, 45 * len(program))
+        await ClockCycles(dut.clk, wait)
+        seen.append(await ace_send_word(dut))
+
+    await ClockCycles(dut.clk, 40)
+    if seen:
+        assert int(dut.uo_out.value) == (seen[-1] & 0xF)
+    return seen
+
+
+# ============================================================================
+# DynoPuter ISA & SPI Helpers (core_sel = 1)
+# ============================================================================
+DYNO_NOP  = 0x00
+DYNO_HALT = 0x01
+DYNO_ADD  = 0x02
+DYNO_SUB  = 0x03
+DYNO_ADDI = 0x04
+DYNO_MUL  = 0x05
+DYNO_LI   = 0x11
+DYNO_LUI  = 0x12
+DYNO_LW   = 0x13
+DYNO_SW   = 0x14
+DYNO_IN   = 0x25
+DYNO_OUT  = 0x26
+DYNO_DIVU = 0x2C
+
+
+def dyno_enc_r(op, ra=0, rb=0, rc=0):
     return ((op & 0x3F) << 26) | ((ra & 0x1F) << 21) | ((rb & 0x1F) << 16) | ((rc & 0x1F) << 11)
 
 
-def enc_i(op, ra=0, rb=0, imm16=0):
+def dyno_enc_i(op, ra=0, rb=0, imm16=0):
     return ((op & 0x3F) << 26) | ((ra & 0x1F) << 21) | ((rb & 0x1F) << 16) | (imm16 & 0xFFFF)
 
 
-def to_spi_bytes(start_addr, words):
-    data = [start_addr & 0xFF] #start 0x00
+def dyno_to_spi_bytes(start_addr, words):
+    data = [start_addr & 0xFF]
     for w in words:
         data.extend([
             (w >> 24) & 0xFF,
@@ -38,106 +121,268 @@ def to_spi_bytes(start_addr, words):
     return data
 
 
-async def spi_write(dut, data_bytes):
-    dut.ui_in[0].value = 0 #low cs
+async def reset_dyno(dut, start_clk=True, uio_in=0x20):
+    # uio_in[5] is uart_rx (idle high = 1)
+    if start_clk:
+        cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    dut.ena.value = 1
+    dut.rst_n.value = 0
+    dut.uio_in.value = uio_in
+    # ui_in[7]=1 (core_sel=DynoPuter), ui_in[3]=1 (cpu_en), ui_in[0]=1 (spi_cs_n idle high)
+    dut.ui_in.value = CORE_SEL_DYNO | 0b00001001
+    await ClockCycles(dut.clk, 5)
+    dut.rst_n.value = 1
+    await ClockCycles(dut.clk, 5)
+
+
+async def dyno_spi_write(dut, data_bytes):
+    base_ui = int(dut.ui_in.value) & ~0x07  # preserve core_sel, cpu_en, byte_select, debug_select; clear cs_n/sclk/mosi
+    dut.ui_in.value = base_ui               # spi_cs_n = 0
     await ClockCycles(dut.clk, 2)
     for byte in data_bytes:
         for bit in range(7, -1, -1):
-            dut.ui_in[2].value = (byte >> bit) & 1 #Mosi
-
+            mosi = ((byte >> bit) & 1) << 2
+            dut.ui_in.value = base_ui | mosi
             await ClockCycles(dut.clk, 2)
-            dut.ui_in[1].value = 1 #clock high
-
+            dut.ui_in.value = base_ui | mosi | 0x02  # spi_sclk = 1
             await ClockCycles(dut.clk, 4)
-            dut.ui_in[1].value = 0 #clock low
-
+            dut.ui_in.value = base_ui | mosi         # spi_sclk = 0
             await ClockCycles(dut.clk, 2)
     await ClockCycles(dut.clk, 2)
-    dut.ui_in[0].value = 1 #cs high
+    dut.ui_in.value = base_ui | 0x01        # spi_cs_n = 1
+
+
+# ============================================================================
+# AceputerV2 Tests (core_sel = 0)
+# ============================================================================
+@cocotb.test()
+async def test_ace_reset_idle(dut):
+    await reset_ace(dut)
+    await ClockCycles(dut.clk, 20)
+    assert int(dut.uio_oe.value) == 0x00 and int(dut.uo_out.value) == 0x00
 
 
 @cocotb.test()
-async def test_project(dut):
-    dut._log.info("Start")
+async def test_ace_isa_and_memory(dut):
+    prog = [
+        ace_ctrl(ACE_LDI, 1, imm=8),
+        ace_ctrl(ACE_LDI, 2, imm=3),
+        ace_alu(ACE_ADD, 3, 1, 2),
+        ace_alui(ACE_SUB, 4, 2, imm=15),
+        ace_ctrl(ACE_OUT, rs1=3, rs2=4),
+        ace_ctrl(ACE_LDI, 5, imm=0x0AA5),
+        ace_ctrl(ACE_LDI, 6, imm=0x0F00),
+        ace_alu(ACE_XOR, 7, 5, 6),
+        ace_ctrl(ACE_MOV, 8, rs1=5),
+        ace_alu(ACE_AND, 9, 8, 5),
+        ace_alu(ACE_OR, 10, 7, 0),
+        ace_ctrl(ACE_LDI, 11, imm=1),
+        ace_alu(ACE_SHL, 10, 10, 11),
+        ace_alu(ACE_SHR, 10, 10, 11),
+        ace_ctrl(ACE_OUT, rs1=9, rs2=10),
+        ace_ctrl(ACE_STORE, rs1=0, rs2=9, imm=0x080),
+        ace_ctrl(ACE_STORE, rs1=0, rs2=10, imm=0x180),
+        ace_ctrl(ACE_LOAD, 12, rs1=0, imm=0x080),
+        ace_ctrl(ACE_LOAD, 13, rs1=0, imm=0x180),
+        ace_ctrl(ACE_OUT, rs1=12, rs2=13),
+        ACE_HALT,
+    ]
+    assert await ace_run_program(dut, prog, 3) == [0xFFF4000B, 0x05A50AA5, 0x05A50AA5]
 
-    # Set the clock period to 40ns
-    clock = Clock(dut.clk, 50, units="ns")
-    cocotb.start_soon(clock.start())
 
-    # Reset
-    dut._log.info("Reset")
-    dut.ena.value = 1
-    dut.rst_n.value = 0
-    dut.uio_in.value = 0
-    dut.ui_in.value = 0b00001001
+@cocotb.test()
+async def test_ace_branches_and_halt(dut):
+    prog = [
+        ace_ctrl(ACE_LDI, 1, imm=3),
+        ace_ctrl(ACE_LDI, 2, imm=0),
+        ace_alui(ACE_ADD, 2, 2, imm=10),
+        ace_alui(ACE_SUB, 1, 1, imm=1),
+        ace_ctrl(ACE_BR, rd=ACE_NE, imm=2),
+        ace_alu(ACE_CMP, rs1=2, rs2=1),
+        ace_ctrl(ACE_BR, rd=ACE_LT, imm=9),
+        ace_ctrl(ACE_OUT, rs1=2, rs2=0),
+        ACE_HALT,
+        ace_ctrl(ACE_LDI, 2, imm=0xEE),
+        ace_ctrl(ACE_OUT, rs1=2, rs2=0),
+    ]
+    assert await ace_run_program(dut, prog, 1) == [0x0000001E]
 
-    await ClockCycles(dut.clk, 5)
-    dut.rst_n.value = 1
-    await ClockCycles(dut.clk, 5)
 
-    program = to_spi_bytes(0x00, [
-        enc_i(OP_LI, ra=1, imm16=20), #LI R1, 20
-        enc_i(OP_LI, ra=2, imm16=30), #LI R2, 30
-        enc_r(OP_ADD, ra=3, rb=1, rc=2), #ADD R3, R1, R2
-        enc_r(OP_OUT, rb=3), #OUT R3
-        enc_r(OP_HALT), #HALT
+@cocotb.test()
+async def test_ace_back_to_back_out(dut):
+    prog = [
+        ace_ctrl(ACE_LDI, 1, imm=0x1234),
+        ace_ctrl(ACE_LDI, 2, imm=0x2BCD),
+        ace_ctrl(ACE_LDI, 3, imm=0x0055),
+        ace_ctrl(ACE_OUT, rs1=1, rs2=2),
+        ace_ctrl(ACE_OUT, rs1=2, rs2=3),
+        ace_ctrl(ACE_OUT, rs1=3, rs2=1),
+        ACE_HALT,
+    ]
+    assert await ace_run_program(dut, prog, 3) == [0x2BCD1234, 0x00552BCD, 0x12340055]
+
+
+@cocotb.test()
+async def test_ace_max_program(dut):
+    prog = [ace_ctrl(ACE_LDI, 1, imm=0x1234)] * 253 + [ace_ctrl(ACE_OUT, rs1=1, rs2=1), ACE_HALT]
+    assert await ace_run_program(dut, prog, 1) == [0x12341234]
+
+
+@cocotb.test()
+async def test_ace_cordic_trig(dut):
+    prog = [
+        ace_ctrl(ACE_LDI, 1, imm=0x2000),
+        ace_ctrl(ACE_LDI, 2, imm=0x1800),
+        ace_alu(ACE_ADD, 3, 1, 1),
+        ace_alu(ACE_ADD, 4, 1, 3),
+        ace_alui(ACE_SUB, 5, 0, imm=0x2000),
+        ace_accel(CORDIC_SINCOS, rd1=6, rs1=1, rd2=7),
+        ace_ctrl(ACE_OUT, rs1=6, rs2=7),
+        ace_accel(CORDIC_SINCOS, rd1=6, rs1=4, rd2=7),
+        ace_ctrl(ACE_OUT, rs1=6, rs2=7),
+        ace_accel(CORDIC_ATAN, rd1=6, rs1=5, rs2=1, rd2=7),
+        ace_ctrl(ACE_OUT, rs1=6, rs2=7),
+        ace_accel(CORDIC_MAG, rd1=6, rs1=2, rs2=1, rd2=7),
+        ace_ctrl(ACE_OUT, rs1=6, rs2=7),
+        ace_accel(CORDIC_ROT, rd1=6, rs1=1, rs2=0, rd2=7, rs3=3),
+        ace_ctrl(ACE_OUT, rs1=6, rs2=7),
+        ACE_HALT,
+    ]
+    assert await ace_run_program(dut, prog, 5) == [
+        0x2D412D41,
+        0x2D41D2BF,
+        0x4A866000,
+        0x25C82800,
+        0x34B30000,
+    ]
+
+
+@cocotb.test()
+async def test_ace_cordic_linear(dut):
+    prog = [
+        ace_ctrl(ACE_LDI, 1, imm=0x2000),
+        ace_ctrl(ACE_LDI, 2, imm=0x3000),
+        ace_alui(ACE_SUB, 3, 0, imm=0x2000),
+        ace_alu(ACE_ADD, 4, 1, 1),
+        ace_accel(CORDIC_MUL, rd1=5, rs1=1, rs2=2),
+        ace_accel(CORDIC_MUL, rd1=6, rs1=3, rs2=1),
+        ace_ctrl(ACE_BR, rd=ACE_MI, imm=8),
+        ace_ctrl(ACE_LDI, 6, imm=0x0BAD),
+        ace_ctrl(ACE_OUT, rs1=5, rs2=6),
+        ace_accel(CORDIC_DIV, rd1=7, rs1=2, rs2=1),
+        ace_accel(CORDIC_DIV, rd1=8, rs1=3, rs2=4),
+        ace_ctrl(ACE_OUT, rs1=7, rs2=8),
+        ace_accel(CORDIC_DIV, rd1=9, rs1=1, rs2=0),
+        ace_ctrl(ACE_BR, rd=ACE_VS, imm=15),
+        ace_ctrl(ACE_LDI, 9, imm=0x0BAD),
+        ace_ctrl(ACE_OUT, rs1=9, rs2=0),
+        ACE_HALT,
+    ]
+    assert await ace_run_program(dut, prog, 3) == [
+        0xF0001800,
+        0xE0016001,
+        0x00000000,
+    ]
+
+
+# ============================================================================
+# DynoPuter Tests (core_sel = 1)
+# ============================================================================
+@cocotb.test()
+async def test_dyno_basic_add_halt(dut):
+    await reset_dyno(dut)
+    assert int(dut.uio_oe.value) == 0b00010111
+
+    program = dyno_to_spi_bytes(0x00, [
+        dyno_enc_i(DYNO_LI, ra=1, imm16=20),
+        dyno_enc_i(DYNO_LI, ra=2, imm16=30),
+        dyno_enc_r(DYNO_ADD, ra=3, rb=1, rc=2),
+        dyno_enc_r(DYNO_OUT, rb=3),
+        dyno_enc_r(DYNO_HALT),
     ])
-    dut._log.info("Test project behavior")
-
-    dut._log.info("programming cpu over spi")
-    await spi_write(dut, program)
-
+    await dyno_spi_write(dut, program)
     await ClockCycles(dut.clk, 40)
 
-    dut._log.info(f"CPU Output Data: {dut.uo_out.value.integer}")
-    assert dut.uo_out.value.integer == 50, f"expect:50, got {dut.uo_out.value.integer}"
-
-    assert (dut.uio_out.value.integer & 0x01) == 1, "no halt :("
-
-    dut._log.info("test good good good sahur")
+    assert int(dut.uo_out.value) == 50, f"expect 50, got {int(dut.uo_out.value)}"
+    assert (int(dut.uio_out.value) & 0x01) == 1, "DynoPuter did not halt"
 
 
 @cocotb.test()
-async def test_new_isa(dut):
-    dut._log.info("Start")
+async def test_dyno_memory_and_mul_div_in(dut):
+    # Drive uio_in[7:6]=2'b11, uio_in[3]=1'b1, uio_in[5]=1'b1 (uart_rx idle) -> in_data[3:0] = 4'b1110 = 14
+    await reset_dyno(dut, uio_in=0b1110_1000)
 
-    # Set the clock period to 40ns
-    clock = Clock(dut.clk, 40, units="ns")
-    cocotb.start_soon(clock.start())
-
-    # Reset
-    dut._log.info("Reset")
-    dut.ena.value = 1
-    dut.rst_n.value = 0
-    dut.uio_in.value = 0
-    dut.ui_in.value = 0b00001001
-
-    await ClockCycles(dut.clk, 5)
-    dut.rst_n.value = 1
-    await ClockCycles(dut.clk, 5)
-
-    program = to_spi_bytes(0x00, [
-        enc_i(OP_LI, ra=1, imm16=10), #LI R1, 10
-        enc_i(OP_ADDI, ra=2, rb=1, imm16=15), #ADDI R2, R1, 15
-        enc_i(OP_SW, ra=2, rb=0, imm16=0x0080), #SW R2, R0, 0x80 (mem[0x80] = R2)
-        enc_i(OP_LW, ra=3, rb=0, imm16=0x0080), #LW R3, R0, 0x80 (R3 = mem[0x80])
-        enc_i(OP_LI, ra=4, imm16=0x0081), #LI R4, 0x81
-        enc_i(OP_SW, ra=3, rb=4, imm16=0), #SW R3, R4, 0 (mem[R4] = R3)
-        enc_i(OP_LW, ra=5, rb=4, imm16=0), #LW R5, R4, 0 (R5 = mem[R4])
-        enc_r(OP_ADD, ra=6, rb=2, rc=5), #ADD R6, R2, R5
-        enc_r(OP_OUT, rb=6), #OUT R6
-        enc_r(OP_HALT), #HALT
+    program = dyno_to_spi_bytes(0x00, [
+        dyno_enc_i(DYNO_LI, ra=1, imm16=10),
+        dyno_enc_i(DYNO_ADDI, ra=2, rb=1, imm16=15),       # R2 = 25
+        dyno_enc_i(DYNO_SW, ra=2, rb=0, imm16=0x0080),     # mem[0x80] = 25
+        dyno_enc_i(DYNO_LW, ra=3, rb=0, imm16=0x0080),     # R3 = 25
+        dyno_enc_i(DYNO_LI, ra=4, imm16=0x0081),
+        dyno_enc_i(DYNO_SW, ra=3, rb=4, imm16=0),          # mem[0x81] = 25
+        dyno_enc_i(DYNO_LW, ra=5, rb=4, imm16=0),          # R5 = 25
+        dyno_enc_r(DYNO_ADD, ra=6, rb=2, rc=5),            # R6 = 50
+        dyno_enc_i(DYNO_LI, ra=7, imm16=3),                # R7 = 3
+        dyno_enc_r(DYNO_MUL, ra=8, rb=6, rc=7),            # R8 = 150
+        dyno_enc_r(DYNO_DIVU, ra=9, rb=8, rc=7),           # R9 = 50
+        dyno_enc_r(DYNO_IN, ra=10),                        # R10 = 14 (bits [3:1]=111, bit 0=0)
+        dyno_enc_r(DYNO_ADD, ra=11, rb=9, rc=10),          # R11 = 64
+        dyno_enc_r(DYNO_OUT, rb=11),
+        dyno_enc_r(DYNO_HALT),
     ])
-    dut._log.info("Test project behavior")
+    await dyno_spi_write(dut, program)
+    await ClockCycles(dut.clk, 260)
 
-    dut._log.info("programming cpu over spi")
-    await spi_write(dut, program)
+    assert int(dut.uo_out.value) == 64, f"expect 64, got {int(dut.uo_out.value)}"
+    assert (int(dut.uio_out.value) & 0x01) == 1, "DynoPuter did not halt"
 
-    await ClockCycles(dut.clk, 80)
 
-    dut._log.info(f"CPU Output Data: {dut.uo_out.value.integer}")
-    assert dut.uo_out.value.integer == 50, f"expect:50, got {dut.uo_out.value.integer}"
+# ============================================================================
+# Cross-Core Switching & Shared-SRAM Isolation Test
+# ============================================================================
+@cocotb.test()
+async def test_core_switching_and_isolation(dut):
+    # 1. Run AceputerV2 (core_sel = 0)
+    ace_prog = [
+        ace_ctrl(ACE_LDI, 1, imm=0x0042),
+        ace_ctrl(ACE_OUT, rs1=1, rs2=0),
+        ACE_HALT,
+    ]
+    res_ace_1 = await ace_run_program(dut, ace_prog, 1, start_clk=True)
+    assert res_ace_1 == [0x00000042]
+    assert int(dut.uio_oe.value) == 0x00
 
-    assert (dut.uio_out.value.integer & 0x01) == 1, "no halt :("
+    # 2. Switch to DynoPuter (core_sel = 1), reset, and run a DynoPuter program on the same shared SRAM
+    await reset_dyno(dut, start_clk=False)
+    assert int(dut.uio_oe.value) == 0b00010111
+    dyno_prog = dyno_to_spi_bytes(0x00, [
+        dyno_enc_i(DYNO_LI, ra=1, imm16=0x1234),
+        dyno_enc_i(DYNO_LUI, ra=2, imm16=0xABCD),
+        dyno_enc_r(DYNO_ADD, ra=3, rb=1, rc=2),
+        dyno_enc_r(DYNO_OUT, rb=3),
+        dyno_enc_r(DYNO_HALT),
+    ])
+    await dyno_spi_write(dut, dyno_prog)
+    await ClockCycles(dut.clk, 40)
 
-    dut._log.info("test good good good sahur")
+    # Check byte_select[1:0] across all 4 bytes of 0xABCD1234
+    base_ui = int(dut.ui_in.value) & ~0x30
+    assert int(dut.uo_out.value) == 0x34
+    dut.ui_in.value = base_ui | 0x10
+    await ClockCycles(dut.clk, 1)
+    assert int(dut.uo_out.value) == 0x12
+    dut.ui_in.value = base_ui | 0x20
+    await ClockCycles(dut.clk, 1)
+    assert int(dut.uo_out.value) == 0xCD
+    dut.ui_in.value = base_ui | 0x30
+    await ClockCycles(dut.clk, 1)
+    assert int(dut.uo_out.value) == 0xAB
+    assert (int(dut.uio_out.value) & 0x01) == 1
+
+    # 3. Switch back to AceputerV2 (core_sel = 0), reset, and verify AceputerV2 still runs cleanly
+    res_ace_2 = await ace_run_program(dut, [
+        ace_ctrl(ACE_LDI, 1, imm=0x0099),
+        ace_ctrl(ACE_OUT, rs1=1, rs2=1),
+        ACE_HALT,
+    ], 1, start_clk=False)
+    assert res_ace_2 == [0x00990099]
+    assert int(dut.uio_oe.value) == 0x00

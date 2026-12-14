@@ -5,8 +5,23 @@
 SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
+
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = project.v CPU32_Core.v defines.vh SRAM_Wrapper.v SPI_Programmer.v UART.v art_bb.v
+PROJECT_SOURCES = \
+	ace_defines.vh \
+	defines.vh \
+	project.v \
+	ace_top.v \
+	Core16.v \
+	control_unit.v \
+	alu.v \
+	cordic_accelerator.v \
+	SPI_ctrl.v \
+	dyno_top.v \
+	CPU32_Core.v \
+	SPI_Programmer.v \
+	UART.v \
+	shared_sram_wrapper.v
 
 ifneq ($(GATES),yes)
 
@@ -24,10 +39,10 @@ COMPILE_ARGS    += -DFUNCTIONAL
 COMPILE_ARGS    += -DUSE_POWER_PINS
 COMPILE_ARGS    += -DSIM
 COMPILE_ARGS    += -DUNIT_DELAY=\#1
+
 VERILOG_SOURCES += $(PDK_ROOT)/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/verilog/primitives.v
 VERILOG_SOURCES += $(PDK_ROOT)/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/verilog/gf180mcu_fd_sc_mcu7t5v0.v
 VERILOG_SOURCES += $(PWD)/sram.v
-VERILOG_SOURCES += $(PWD)/../src/art_bb.v
 
 # this gets copied in by the GDS action workflow
 VERILOG_SOURCES += $(PWD)/gate_level_netlist.v
