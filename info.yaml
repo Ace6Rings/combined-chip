@@ -1,62 +1,66 @@
 # Tiny Tapeout project information
 project:
-  title:        "Dynoputer"      # Project title
-  author:       "Johnny Chen"      # Your name
-  discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  "32 Bit CPU"      # One line description of what your project does
-  language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
-  clock_hz:     10000000       # Clock frequency in Hz (or 0 if not applicable)
+  title:        "AceputerV2 + DynoPuter"
+  author:       "Steven Xie & Johnny Chen"
+  discord:      ""
+  description:  "Dual standalone 16-bit CORDIC CPU (AceputerV2) + 32-bit RISC CPU (DynoPuter) sharing 1KB GF180 SRAM"
+  language:     "Verilog"
+  clock_hz:     10000000
 
-  # How many tiles your design occupies? A single tile is about 340x160 uM.
-  tiles: "3x4"          # Valid values: 1x1, 1x2, 2x2, 3x2, 4x2, 3x4 or 4x4
+  # How many tiles your design occupies?
+  tiles: "4x4"
 
-  # Your top module name must start with "tt_um_". Make it unique by including your github username:
-  top_module:  "tt_um_Dynoputer"
+  # Your top module name must start with "tt_um_".
+  top_module:  "tt_um_ace_dynoputer"
 
-  # List your project's source files here.
-  # Source files must be in ./src and you must list each source file separately, one per line.
-  # Don't forget to also update `PROJECT_SOURCES` in test/Makefile.
+  # Source files must be in ./src and listed separately.
   source_files:
+    - "ace_defines.vh"
     - "defines.vh"
     - "project.v"
+    - "ace_top.v"
+    - "Core16.v"
+    - "control_unit.v"
+    - "alu.v"
+    - "cordic_accelerator.v"
+    - "SPI_ctrl.v"
+    - "dyno_top.v"
     - "CPU32_Core.v"
-    - "SRAM_Wrapper.v"
     - "SPI_Programmer.v"
     - "UART.v"
-    - "art_bb.v"
+    - "shared_sram_wrapper.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
-# This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
 pinout:
   # Inputs
-  ui[0]: "spi_cs_n"
-  ui[1]: "spi_sclk"
-  ui[2]: "spi_mosi"
-  ui[3]: "cpu_en"
-  ui[4]: "byte_select0"
-  ui[5]: "byte_select1"
-  ui[6]: "debug_select"
-  ui[7]: "in_d0"
+  ui[0]: "ace: spi_sclk / dyno: spi_cs_n"
+  ui[1]: "ace: spi_cs_n / dyno: spi_sclk"
+  ui[2]: "ace: qspi_mosi0 / dyno: spi_mosi"
+  ui[3]: "ace: qspi_mosi1 / dyno: cpu_en"
+  ui[4]: "ace: qspi_mosi2 / dyno: byte_select0"
+  ui[5]: "ace: qspi_mosi3 / dyno: byte_select1"
+  ui[6]: "dyno: debug_select"
+  ui[7]: "core_sel (0=AceputerV2, 1=DynoPuter)"
 
   # Outputs
-  uo[0]: "out_d0"
-  uo[1]: "out_d1"
-  uo[2]: "out_d2"
-  uo[3]: "out_d3"
-  uo[4]: "out_d4"
-  uo[5]: "out_d5"
-  uo[6]: "out_d6"
-  uo[7]: "out_d7"
+  uo[0]: "ace: qspi_miso0 / dyno: out_d0"
+  uo[1]: "ace: qspi_miso1 / dyno: out_d1"
+  uo[2]: "ace: qspi_miso2 / dyno: out_d2"
+  uo[3]: "ace: qspi_miso3 / dyno: out_d3"
+  uo[4]: "dyno: out_d4"
+  uo[5]: "dyno: out_d5"
+  uo[6]: "dyno: out_d6"
+  uo[7]: "dyno: out_d7"
 
   # Bidirectional pins
-  uio[0]: "cpu_halt"
-  uio[1]: "out_sig"
-  uio[2]: "prog_active"
-  uio[3]: "in_d1"
-  uio[4]: "uart_tx"
-  uio[5]: "uart_rx"
-  uio[6]: "in_d2"
-  uio[7]: "in_d3"
+  uio[0]: "dyno: cpu_halt"
+  uio[1]: "dyno: out_sig"
+  uio[2]: "dyno: prog_active"
+  uio[3]: "dyno: in_d1"
+  uio[4]: "dyno: uart_tx"
+  uio[5]: "dyno: uart_rx"
+  uio[6]: "dyno: in_d2"
+  uio[7]: "dyno: in_d3"
 
 # Do not change!
 yaml_version: 6
