@@ -179,7 +179,7 @@ always @(*) begin
 
     case (state)
         STATE_FETCH_WAIT: begin
-            add_op1 = {16'd0, pc};
+            add_op1 = pc;
             add_op2 = 32'd1;
             add_sub = 1'b0;
         end
@@ -390,7 +390,7 @@ always @(posedge clk or negedge rst_n) begin
     //resets everything to default
     if (!rst_n) begin
         state <= STATE_FETCH_REQ;
-        pc <= 16'd0;
+        pc <= {WORD_WIDTH{1'b0}};
 
         mem_req <= 1'b0;
         mem_wq <= 1'b0;
@@ -410,7 +410,7 @@ always @(posedge clk or negedge rst_n) begin
                 if (en) begin
                     mem_req <= 1'b1;
                     mem_wq <= 1'b0;
-                    mem_addr <= {16'd0, pc};
+                    mem_addr <= pc;
                     state <= STATE_FETCH_WAIT;
                 end
             end
@@ -420,7 +420,7 @@ always @(posedge clk or negedge rst_n) begin
                     mem_req <= 1'b0;
                     mem_wq <= 1'b0;
                     mem_wdata <= reg_rdata; // pre-fetch Rb; mem_addr keeps old_pc
-                    pc <= alu_sum[15:0]; // pc + 1
+                    pc <= alu_sum; // pc + 1
                     state <= STATE_EXEC;
                 end
             end
@@ -434,7 +434,7 @@ always @(posedge clk or negedge rst_n) begin
 
                     // halts
                     OP_HALT: begin
-                        pc <= mem_addr[15:0]; // restore halt instruction pc
+                        pc <= mem_addr; // restore halt instruction pc
                         halt <= 1'b1;
                         state <= STATE_HALT;
                     end
@@ -498,18 +498,18 @@ always @(posedge clk or negedge rst_n) begin
 
                     //Jumps
                     OP_JMP: begin
-                        pc <= jump_target[15:0];
+                        pc <= jump_target;
                         state <= STATE_FETCH_REQ;
                     end
 
                     OP_JMP_PTR: begin
-                        pc <= mem_wdata[15:0]; // Rb
+                        pc <= mem_wdata; // Rb
                         state <= STATE_FETCH_REQ;
                     end
 
                     OP_BEQ, OP_BNE, OP_BLT, OP_BGE, OP_BLTU, OP_BGEU: begin
                         if (branch_taken) begin
-                            pc <= branch_target[15:0];
+                            pc <= branch_target;
                         end
                         state <= STATE_FETCH_REQ;
                     end
@@ -518,7 +518,7 @@ always @(posedge clk or negedge rst_n) begin
                         mem_req <= 1'b1;
                         mem_wq <= 1'b1;
 
-                        mem_wdata <= {16'd0, pc}; // already old_pc + 1
+                        mem_wdata <= pc; // already old_pc + 1
                         mem_addr <= alu_sum; // SP - 1
                         state <= STATE_MEM_WAIT;
                     end
@@ -538,7 +538,7 @@ always @(posedge clk or negedge rst_n) begin
                     end
 
                     default: begin //halts if nothing matches for opcode
-                        pc <= mem_addr[15:0];
+                        pc <= mem_addr;
                         halt <= 1'b1;
                         state <= STATE_HALT;
                     end
@@ -548,11 +548,11 @@ always @(posedge clk or negedge rst_n) begin
             STATE_MEM_WAIT: begin
                 if (mem_ready) begin
                     if (opcode == OP_CALL) begin
-                        pc <= jump_target[15:0];
+                        pc <= jump_target;
                     end else if (opcode == OP_CALL_PTR) begin
-                        pc <= reg_rdata[15:0]; // Rb
+                        pc <= reg_rdata; // Rb
                     end else if (opcode == OP_RET) begin
-                        pc <= mem_rdata[15:0];
+                        pc <= mem_rdata;
                     end
 
                     mem_req <= 1'b0;
