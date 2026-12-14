@@ -18,10 +18,10 @@
   "SYNTH_ABC_DFF": true,
   "RT_MAX_LAYER": "Metal4",
   "ROUTING_OBSTRUCTIONS": [
-    "Metal4 63.0 88.0 358.3 306.93",
-    "Metal4 63.0 430.0 358.3 648.93",
-    "Metal4 393.0 88.0 688.3 306.93",
-    "Metal4 393.0 430.0 688.3 648.93"
+    "Metal4 58.0 88.0 353.3 306.93",
+    "Metal4 58.0 430.0 353.3 648.93",
+    "Metal4 399.3 88.0 694.6 306.93",
+    "Metal4 399.3 430.0 694.6 648.93"
   ],
   "PL_TIME_DRIVEN": 0,
   "PL_ROUTABILITY_DRIVEN": 1,
@@ -145,19 +145,19 @@
       },
       "instances": {
         "u_sram_ctrl.sram_inst_0": {
-          "location": [60.0, 85.0],
+          "location": [55.0, 85.0],
           "orientation": "S"
         },
         "u_sram_ctrl.sram_inst_1": {
-          "location": [60.0, 427.0],
+          "location": [55.0, 427.0],
           "orientation": "N"
         },
         "u_sram_ctrl.sram_inst_2": {
-          "location": [390.0, 85.0],
+          "location": [396.3, 85.0],
           "orientation": "S"
         },
         "u_sram_ctrl.sram_inst_3": {
-          "location": [390.0, 427.0],
+          "location": [396.3, 427.0],
           "orientation": "N"
         }
       }
@@ -167,7 +167,7 @@
       "lef": ["dir::art/art_top.lef"],
       "instances": {
         "u_art_top": {
-          "location": [60.0, 692.0],
+          "location": [55.0, 692.0],
           "orientation": "N"
         }
       }
@@ -177,7 +177,7 @@
       "lef": ["dir::art/art_bottom.lef"],
       "instances": {
         "u_art_bottom": {
-          "location": [60.0, 35.0],
+          "location": [55.0, 35.0],
           "orientation": "N"
         }
       }
