@@ -11,10 +11,9 @@
   "DPL_CELL_PADDING": 1,
   "PL_MACRO_HALO": [12.0, 12.0],
   "GRT_MACRO_EXTENSION": 1,
-  "GRT_LAYER_ADJUSTMENTS": [0.0, 0.0, 0.0, 0.1, 0.0],
+  "GRT_LAYER_ADJUSTMENTS": [0.0, 0.0, 0.0, 0.25, 0.0],
   "GRT_ALLOW_CONGESTION": 0,
   "GRT_OVERFLOW_ITERS": 200,
-  "MACRO_PLACE_HALO": [15, 15],
   "GRT_ADJUSTMENT": 0.1,
   "MAX_FANOUT_CONSTRAINT": 16,
 
@@ -52,7 +51,7 @@
   "RUN_CTS": 1,
   "PDN_MULTILAYER": 0,
   "MAGIC_DEF_LABELS": 0,
-  "MAGIC_WRITE_LEF_PINONLY": 1,
+  "MAGIC_WRITE_LEF_PINONLY": 0,
   "PDN_CFG": "dir::pdn_cfg.tcl",
   "PDN_HORIZONTAL_HALO": 2.0,
   "PDN_VERTICAL_HALO": 2.0,
@@ -90,19 +89,19 @@
       "sdf": {},
       "instances": {
         "u_shared_sram.sram_inst_0": {
-          "location": [65.0, 65.0],
+          "location": [40.0, 45.0],
           "orientation": "S"
         },
         "u_shared_sram.sram_inst_1": {
-          "location": [65.0, 385.0],
+          "location": [40.0, 445.0],
           "orientation": "N"
         },
         "u_shared_sram.sram_inst_2": {
-          "location": [1067.3, 65.0],
+          "location": [1099.0, 45.0],
           "orientation": "S"
         },
         "u_shared_sram.sram_inst_3": {
-          "location": [1067.3, 385.0],
+          "location": [1099.0, 445.0],
           "orientation": "N"
         }
       }
