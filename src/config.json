@@ -4,7 +4,7 @@
     "USE_POWER_PINS"
   ],
   "SYNTH_STRATEGY": "AREA 2",
-  "PL_TARGET_DENSITY_PCT": 60,
+  "PL_TARGET_DENSITY_PCT": 50,
   "PL_ROUTABILITY_DRIVEN": true,
   "PL_TIMING_DRIVEN": true,
   "GPL_CELL_PADDING": 1,
@@ -90,19 +90,19 @@
       "sdf": {},
       "instances": {
         "u_shared_sram.sram_inst_0": {
-          "location": [50.0, 70.0],
+          "location": [50.0, 60.0],
           "orientation": "S"
         },
         "u_shared_sram.sram_inst_1": {
-          "location": [50.0, 410.0],
+          "location": [50.0, 390.0],
           "orientation": "N"
         },
         "u_shared_sram.sram_inst_2": {
-          "location": [1082.3, 70.0],
+          "location": [1082.3, 60.0],
           "orientation": "S"
         },
         "u_shared_sram.sram_inst_3": {
-          "location": [1082.3, 410.0],
+          "location": [1082.3, 390.0],
           "orientation": "N"
         }
       }
