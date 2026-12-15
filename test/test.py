@@ -10,9 +10,7 @@ CLK_NS = 100  # 10 MHz (matches info.yaml and config.json)
 CORE_SEL_ACE  = 0x00  # ui_in[7] = 0 -> AceputerV2
 CORE_SEL_DYNO = 0x80  # ui_in[7] = 1 -> DynoPuter
 
-# ============================================================================
-# AceputerV2 ISA & QSPI Helpers (core_sel = 0)
-# ============================================================================
+
 ACE_NOP, ACE_LDI, ACE_LOAD, ACE_STORE, ACE_BR, ACE_JAL, ACE_JALR, ACE_HALT_OP, ACE_OUT, ACE_MOV = range(10)
 ACE_ADD, ACE_ADC, ACE_SUB, ACE_CMP, ACE_AND, ACE_OR, ACE_XOR, ACE_NOT, ACE_SHL, ACE_SHR, ACE_ASR = range(11)
 CORDIC_SINCOS, CORDIC_ATAN, CORDIC_MAG, CORDIC_ROT, CORDIC_MUL, CORDIC_DIV = range(6)
@@ -83,9 +81,6 @@ async def ace_run_program(dut, program, n_outputs, start_clk=True):
     return seen
 
 
-# ============================================================================
-# DynoPuter ISA & SPI Helpers (core_sel = 1)
-# ============================================================================
 DYNO_NOP  = 0x00
 DYNO_HALT = 0x01
 DYNO_ADD  = 0x02
@@ -164,9 +159,6 @@ async def dyno_spi_write(dut, data_bytes):
     dut.ui_in.value = base_ui | 0x01        # spi_cs_n = 1
 
 
-# ============================================================================
-# AceputerV2 Tests (core_sel = 0)
-# ============================================================================
 @cocotb.test()
 async def test_ace_reset_idle(dut):
     await reset_ace(dut)
@@ -311,9 +303,7 @@ async def test_ace_jal_jalr(dut):
     assert await ace_run_program(dut, prog, 1) == [0x22221111]
 
 
-# ============================================================================
-# DynoPuter Tests (core_sel = 1)
-# ============================================================================
+
 @cocotb.test()
 async def test_dyno_basic_add_halt(dut):
     await reset_dyno(dut)
@@ -362,9 +352,6 @@ async def test_dyno_memory_and_mul_div_in(dut):
     assert (int(dut.uio_out.value) & 0x01) == 1, "DynoPuter did not halt"
 
 
-# ============================================================================
-# Cross-Core Switching & Shared-SRAM Isolation Test
-# ============================================================================
 @cocotb.test()
 async def test_core_switching_and_isolation(dut):
     # 1. Run AceputerV2 (core_sel = 0)

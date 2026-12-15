@@ -29,9 +29,7 @@ module shared_sram_wrapper (
     output reg         mem_ready
 );
 
-    // ------------------------------------------------------------------------
-    // AceputerV2 SRAM FSM (unchanged except IDLE gated by !core_sel)
-    // ------------------------------------------------------------------------
+  
     reg  [2:0] state;
     localparam [2:0] IDLE         = 3'd0,
                      READ_ACTIVE  = 3'd1,
@@ -48,17 +46,12 @@ module shared_sram_wrapper (
 
     assign sram_rdy = (state == IDLE);
 
-    // ------------------------------------------------------------------------
-    // DynoPuter SRAM handshake (unchanged except gated by core_sel)
-    // ------------------------------------------------------------------------
     wire       dyno_cen  = ~mem_req;
     wire       dyno_gwen = ~(mem_req & mem_wq);
     wire [7:0] dyno_wen  = (mem_req && mem_wq) ? 8'h00 : 8'hFF;
     reg        req_seen;
 
-    // ------------------------------------------------------------------------
-    // Shared 4x 256x8 GF180 SRAM macros
-    // ------------------------------------------------------------------------
+
     wire [7:0] sram_dout [3:0];
 
     wire [7:0] macro_addr = core_sel ? mem_addr         : sram_addr;
@@ -207,9 +200,7 @@ module shared_sram_wrapper (
         end
     end
 
-    // ------------------------------------------------------------------------
-    // DynoPuter sequential logic
-    // ------------------------------------------------------------------------
+
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             mem_ready <= 1'b0;
