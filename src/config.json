@@ -89,19 +89,19 @@
       "sdf": {},
       "instances": {
         "u_shared_sram.sram_inst_0": {
-          "location": [40.0, 45.0],
+          "location": [70.0, 80.0],
           "orientation": "S"
         },
         "u_shared_sram.sram_inst_1": {
-          "location": [40.0, 445.0],
+          "location": [70.0, 432.0],
           "orientation": "N"
         },
         "u_shared_sram.sram_inst_2": {
-          "location": [1099.0, 45.0],
+          "location": [1069.0, 80.0],
           "orientation": "S"
         },
         "u_shared_sram.sram_inst_3": {
-          "location": [1099.0, 445.0],
+          "location": [1069.0, 432.0],
           "orientation": "N"
         }
       }
