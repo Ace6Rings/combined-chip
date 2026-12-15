@@ -5,7 +5,7 @@ project:
   discord:      ""
   description:  "Dual standalone 16-bit CORDIC CPU (AceputerV2) + 32-bit RISC CPU (DynoPuter) sharing 1KB GF180 SRAM"
   language:     "Verilog"
-  clock_hz:     10000000
+  clock_hz:     20000000
 
   # How many tiles your design occupies?
   tiles: "4x4"
