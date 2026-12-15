@@ -91,7 +91,7 @@
       "instances": {
         "u_shared_sram.sram_inst_0": {
           "location": [75.0, 75.0],
-          "orientation": "S"
+          "orientation": "N"
         },
         "u_shared_sram.sram_inst_1": {
           "location": [75.0, 375.0],
@@ -99,7 +99,7 @@
         },
         "u_shared_sram.sram_inst_2": {
           "location": [1057.3, 75.0],
-          "orientation": "S"
+          "orientation": "N"
         },
         "u_shared_sram.sram_inst_3": {
           "location": [1057.3, 375.0],
