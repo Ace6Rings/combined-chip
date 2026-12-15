@@ -89,23 +89,23 @@
       ],
       "sdf": {},
       "instances": {
-        "u_shared_sram.sram_inst_0": {
-          "location": [50.0, 65.0],
-          "orientation": "S"
-        },
-        "u_shared_sram.sram_inst_1": {
-          "location": [50.0, 365.0],
-          "orientation": "N"
-        },
-        "u_shared_sram.sram_inst_2": {
-          "location": [1082.3, 65.0],
-          "orientation": "S"
-        },
-        "u_shared_sram.sram_inst_3": {
-          "location": [1082.3, 365.0],
-          "orientation": "N"
-        }
+      "u_shared_sram.sram_inst_0": {
+        "location": [50.0, 60.0],
+        "orientation": "S"
+      },
+      "u_shared_sram.sram_inst_1": {
+        "location": [50.0, 390.0],
+        "orientation": "N"
+      },
+      "u_shared_sram.sram_inst_2": {
+        "location": [1082.3, 60.0],
+        "orientation": "S"
+      },
+      "u_shared_sram.sram_inst_3": {
+        "location": [1082.3, 390.0],
+        "orientation": "N"
       }
+    },
     }
   },
   "MAGIC_EXT_ABSTRACT_CELLS": [
