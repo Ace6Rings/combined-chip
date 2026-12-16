@@ -28,7 +28,7 @@ module ace_top (
 //check if programming is done
 reg cpu_en; //active high
 
-reg [1:0] state;
+(* fsm_encoding = "none" *) reg [1:0] state;
 reg [7:0] write_pointer;
 reg programmer_sram_req;
 reg [8:0] programmer_sram_addr;

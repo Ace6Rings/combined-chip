@@ -30,7 +30,7 @@ module shared_sram_wrapper (
 );
 
   
-    reg  [2:0] state;
+    (* fsm_encoding = "none" *) reg  [2:0] state;
     localparam [2:0] IDLE         = 3'd0,
                      READ_ACTIVE  = 3'd1,
                      READ_CAPTURE = 3'd2,
@@ -41,7 +41,7 @@ module shared_sram_wrapper (
     reg  [3:0] sram_read;
     reg  [3:0] sram_str;
     reg  [7:0] sram_addr;
-    reg  [1:0] saved_req;
+    (* fsm_encoding = "none" *) reg  [1:0] saved_req;
     reg  [7:0] sram_din [3:0];
 
     assign sram_rdy = (state == IDLE);

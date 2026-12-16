@@ -42,7 +42,7 @@ localparam [2:0]
     STATE_DIV = 3'd6,
     STATE_DIV_NEG = 3'd7;
 
-reg [2:0] state;
+(* fsm_encoding = "none" *) reg [2:0] state;
 
 //bit index counter for multiply and divide (reuses mem_addr and mem_wdata)
 reg [4:0] mul_cnt;
