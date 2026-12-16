@@ -30,7 +30,7 @@ module cordic_accelerator (
 );
 //latches
 reg lat_linear, lat_vector, lat_scale_k;
-reg [1:0] lat_res1_sel, lat_res2_sel;
+(* fsm_encoding = "none" *) reg [1:0] lat_res1_sel, lat_res2_sel;
 //welcome to states brother
 reg state;
 
